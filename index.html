@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Barcode Scanner</title>
+<meta name="claude:search" content="A phone barcode and QR code scanner. Scan with the camera or a photo, keep a list on the device, and export it as a CSV file.">
+<style>
+:root{color-scheme:light;--bg:#f4f5f7;--card:#fff;--fg:#15181d;--mut:#5d6673;--line:#d9dde3;--acc:#0b63ce;--on:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#101215;--card:#1a1e23;--fg:#eceef1;--mut:#9aa3af;--line:#2e343c;--acc:#5aa2ff;--on:#06121f}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#101215;--card:#1a1e23;--fg:#eceef1;--mut:#9aa3af;--line:#2e343c;--acc:#5aa2ff;--on:#06121f}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:32rem;margin:auto;padding:16px}
+h1{font-size:1.3rem;margin:0 0 12px}
+button,.btn{font:inherit;font-weight:600;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);text-align:center;cursor:pointer}
+.pri{background:var(--acc);border-color:var(--acc);color:var(--on)}
+.row{display:flex;gap:8px;margin:8px 0}.row>*{flex:1;min-width:0}
+input[type=text]{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+#reader{width:100%;border-radius:10px;overflow:hidden}
+#msg{color:var(--mut);min-height:1.4em;margin:8px 0}
+ul{list-style:none;padding:0;margin:8px 0}
+li{display:flex;gap:8px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:6px}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}li small{display:block;color:var(--mut)}
+li button{padding:4px 12px}
+</style>
+</head>
+<body>
+<main>
+<h1>Barcode Scanner</h1>
+<div id="reader"></div>
+<div class="row"><button id="cam" class="pri">Start camera</button>
+<label class="btn">Scan a photo<input id="photo" type="file" accept="image/*" capture="environment" hidden></label></div>
+<div class="row"><input id="manual" type="text" placeholder="Or type a number" aria-label="Barcode number"><button id="add" style="flex:0 0 5rem">Add</button></div>
+<div id="msg" role="status"></div>
+<div class="row"><button id="export" class="pri">Export CSV</button><button id="copy">Copy list</button><button id="clear">Clear</button></div>
+<strong id="count"></strong>
+<ul id="list"></ul>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), KEY='scans';
+let items=[], scanner=null, live=false, busy=false, last='', lastAt=0, armed=false;
+try{items=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
+const say=t=>$('msg').textContent=t;
+function save(){try{localStorage.setItem(KEY,JSON.stringify(items))}catch(e){say('Could not save on this phone. Export before closing.')}}
+function render(){
+  $('count').textContent=items.length+' saved';
+  $('list').replaceChildren(...items.map((it,i)=>{
+    const li=document.createElement('li'),d=document.createElement('div'),s=document.createElement('small'),x=document.createElement('button');
+    d.textContent=it.code;s.textContent=new Date(it.time).toLocaleString();d.append(s);
+    x.textContent='✕';x.setAttribute('aria-label','Delete');x.onclick=()=>{items.splice(i,1);save();render()};
+    li.append(d,x);return li;
+  }));
+}
+function add(code){
+  code=code.trim();if(!code)return;
+  if(code===last&&Date.now()-lastAt<3000){lastAt=Date.now();return}
+  last=code;lastAt=Date.now();
+  if(items.some(i=>i.code===code))return say('Already in the list: '+code);
+  items.unshift({code,time:new Date().toISOString()});say('Saved: '+code);save();render();
+  if(navigator.vibrate)navigator.vibrate(80);
+}
+function getScanner(){return scanner||(scanner=new Html5Qrcode('reader'))}
+async function stop(){if(live){await scanner.stop();scanner.clear();live=false;$('cam').textContent='Start camera'}}
+$('cam').onclick=async()=>{
+  if(busy)return;busy=true;
+  try{
+    if(live){await stop()}else{
+      say('Opening camera…');
+      await getScanner().start({facingMode:'environment'},{fps:10,qrbox:(w,h)=>({width:Math.floor(w*.85),height:Math.floor(Math.min(h*.6,w*.5))})},add);
+      live=true;$('cam').textContent='Stop camera';say('Point at a barcode.');
+    }
+  }catch(e){say('Live camera is not available here. Use “Scan a photo”, or check camera permission for this site.')}
+  busy=false;
+};
+$('photo').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f||busy)return;busy=true;
+  try{await stop();say('Reading photo…');const code=await getScanner().scanFile(f,false);last='';add(code)}
+  catch(err){say('No barcode found. Get closer, keep it flat and well lit.')}
+  busy=false;
+};
+$('add').onclick=()=>{last='';add($('manual').value);$('manual').value=''};
+$('manual').onkeydown=e=>{if(e.key==='Enter')$('add').click()};
+function csv(){
+  const cell=v=>/^\d+$/.test(v)?'"=""'+v+'"""':'"'+(/^[=+\-@]/.test(v)?"'":'')+v.replace(/"/g,'""')+'"';
+  return '\ufeffBarcode,Scanned at\r\n'+items.map(i=>cell(i.code)+',"'+new Date(i.time).toLocaleString('en-GB')+'"').join('\r\n');
+}
+$('export').onclick=async()=>{
+  if(!items.length)return say('Nothing to export yet.');
+  const name='scans-'+new Date().toISOString().slice(0,10)+'.csv';
+  const file=new File([csv()],name,{type:'text/csv'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]})}
+    else{const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.append(a);a.click();a.remove()}
+  }catch(e){if(e.name!=='AbortError')say('Export failed. Use “Copy list”.')}
+};
+$('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(items.map(i=>i.code).join('\n'));say('Copied '+items.length+' codes.')}
+  catch(e){say('Could not copy here.')}
+};
+$('clear').onclick=()=>{
+  if(!armed){armed=true;$('clear').textContent='Sure?';setTimeout(()=>{armed=false;$('clear').textContent='Clear'},3000);return}
+  armed=false;$('clear').textContent='Clear';items=[];last='';save();render();say('List cleared.');
+};
+render();
+</script>
+</body>
+</html>
